@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>鯉のぼりバトル</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React & ReactDOM CDN (Development) -->
+  <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+  <!-- Babel CDN for JSX parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.0/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    // === 定数設定 ===
+    const LOGICAL_WIDTH = 1920;
+    const LOGICAL_HEIGHT = 1080;
+    const GAME_TIME = 60; // 制限時間
+    const BASE_LENGTH = 15; // 伸縮の基準値
+    const INITIAL_LENGTH = 3; // 初期の胴体の長さ
+    const MIN_LENGTH = 2; // 最低の長さ
+    const HEAD_RADIUS = 26; // 頭の大きさ（当たり判定用）
+    const MOUTH_OFFSET = 15; // 中心から口までの距離（当たり判定を前にずらす）
+    const SEG_RADIUS = 20; // 胴体の太さ（当たり判定用）
+    const SVG_SCALE = 0.25; // 鯉のぼりの描画スケール
+
+    const PLAYERS = [
+      { id: 1, name: '緑鯉', color: '#10b981', key: 'q' },
+      { id: 4, name: '黄鯉', color: '#f59e0b', key: 'p' },
+      { id: 3, name: '青鯉', color: '#3b82f6', key: 'u' },
+      { id: 2, name: '赤鯉', color: '#ef4444', key: 'r' },
+    ];
+
+    // 初期位置の計算
+    const getInitialPos = (index) => {
+      const mX = 250;
+      const mY = 200;
+      const topY = mY + 100;
+      switch (index) {
+        case 0: return { x: mX, y: topY, angle: Math.PI / 4 };
+        case 1: return { x: LOGICAL_WIDTH - mX, y: LOGICAL_HEIGHT - mY, angle: Math.PI * 5 / 4 };
+        case 2: return { x: mX, y: LOGICAL_HEIGHT - mY, angle: -Math.PI / 4 };
+        case 3: return { x: LOGICAL_WIDTH - mX, y: topY, angle: Math.PI * 3 / 4 };
+        default: return { x: LOGICAL_WIDTH / 2, y: LOGICAL_HEIGHT / 2, angle: 0 };
+      }
+    };
+
+    const createFood = () => {
+      const minY = 180;
+      return {
+        id: Math.random().toString(36).substring(2, 9),
+        x: Math.random() * (LOGICAL_WIDTH - 80) + 40,
+        y: Math.random() * (LOGICAL_HEIGHT - minY - 40) + minY,
+        size: 8 + Math.random() * 6,
+        color: ['#fbbf24', '#f87171', '#60a5fa', '#34d399', '#a78bfa', '#f472b6'][Math.floor(Math.random() * 6)],
+      };
+    };
+
+    function App() {
+      const [gameState, setGameState] = useState('start');
+      const [countdown, setCountdown] = useState(3);
+      const [finalPlayers, setFinalPlayers] = useState([]);
+      const [showHowToPlay, setShowHowToPlay] = useState(false);
+      const [showSettings, setShowSettings] = useState(false);
+      const [gameSessionId, setGameSessionId] = useState(0);
+
+      const [volume, setVolume] = useState(50);
+      const [rotationSpeed, setRotationSpeed] = useState(1.0);
+
+      // --- 追加：リサイズスケーリング用ステート ---
+      const [scale, setScale] = useState(1);
+
+      useEffect(() => {
+        const handleResize = () => {
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          // 1920x1080に収まる最大スケール
+          const s = Math.min(w / 1920, h / 1080);
+          setScale(s);
+        };
+        window.addEventListener('resize', handleResize);
+        handleResize();
+        return () => window.removeEventListener('resize', handleResize);
+      }, []);
+      // ----------------------------------------
+      // --- 追加：全画面表示切り替えロジック ---
+      const [isFullscreen, setIsFullscreen] = useState(false);
+      const [hasBeenFullscreen, setHasBeenFullscreen] = useState(false);
+
+      useEffect(() => {
+        const handleFullscreenChange = () => {
+          const active = !!document.fullscreenElement;
+          setIsFullscreen(active);
+          if (active) {
+            setHasBeenFullscreen(true);
+          }
+        };
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      }, []);
+
+      const toggleFullscreen = () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch((err) => {
+            console.error(`Error attempting to enable fullscreen: ${err.message}`);
+          });
+        } else {
+          document.exitFullscreen();
+        }
+      };
+
+      const handleContainerClick = (e) => {
+        const target = e.target;
+        // ボタンやスライダーなどの操作系要素をクリックした場合は全画面化をトリガーしない
+        if (target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.closest('button') || target.closest('input')) {
+          return;
+        }
+
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch((err) => {
+            console.error(`Error attempting to enable fullscreen: ${err.message}`);
+          });
+        }
+      };
+      // ------------------------------------
+
+      const countdownSoundBase = useRef(null);
+      const countdownStartSoundBase = useRef(null);
+      const finishSoundBase = useRef(null);
+
+      if (!countdownSoundBase.current) {
+        countdownSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%83%EF%BC%89.mp3");
+        countdownStartSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%94%E3%83%BC%EF%BC%89.mp3");
+        finishSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E8%A9%A6%E5%90%88%E7%B5%82%E4%BA%86%E3%81%AE%E3%82%B4%E3%83%B3%E3%82%B0.mp3");
+      }
+
+      const titleBgmRef = useRef(null);
+      const gameBgmRef = useRef(null);
+
+      useEffect(() => {
+        if (titleBgmRef.current) titleBgmRef.current.volume = volume / 100;
+        if (gameBgmRef.current) gameBgmRef.current.volume = volume / 100;
+      }, [volume]);
+
+      useEffect(() => {
+        const titleAudio = titleBgmRef.current;
+        const gameAudio = gameBgmRef.current;
+        if (!titleAudio || !gameAudio) return;
+
+        if (gameState === 'start') {
+          titleAudio.play().catch(() => {});
+          gameAudio.pause();
+          gameAudio.currentTime = 0;
+        } else if (gameState === 'playing') {
+          titleAudio.pause();
+          titleAudio.currentTime = 0;
+          gameAudio.play().catch(() => {});
+        } else {
+          titleAudio.pause();
+          gameAudio.pause();
+        }
+      }, [gameState]);
+
+      useEffect(() => {
+        const handleInteract = () => {
+          const titleAudio = titleBgmRef.current;
+          const gameAudio = gameBgmRef.current;
+          if (gameState === 'start' && titleAudio && titleAudio.paused) {
+            titleAudio.play().catch(() => {});
+          } else if (gameState === 'playing' && gameAudio && gameAudio.paused) {
+            gameAudio.play().catch(() => {});
+          }
+        };
+        window.addEventListener('click', handleInteract);
+        window.addEventListener('keydown', handleInteract);
+        return () => {
+          window.removeEventListener('click', handleInteract);
+          window.removeEventListener('keydown', handleInteract);
+        };
+      }, [gameState]);
+
+      const [highScore, setHighScore] = useState(() => {
+        try {
+          const saved = localStorage.getItem('koinoboriHighScore');
+          return saved ? parseInt(saved, 10) : INITIAL_LENGTH;
+        } catch (e) {
+          return INITIAL_LENGTH;
+        }
+      });
+
+      const updateHighScore = useCallback((newScore) => {
+        setHighScore(prev => {
+          const scoreInt = Math.floor(newScore);
+          if (scoreInt > prev) {
+            try {
+              localStorage.setItem('koinoboriHighScore', scoreInt.toString());
+            } catch(e) {}
+            return scoreInt;
+          }
+          return prev;
+        });
+      }, []);
+
+      const startGame = () => {
+        setGameSessionId(id => id + 1);
+        setCountdown(3);
+        setGameState('countdown');
+
+        const audio = countdownSoundBase.current.cloneNode();
+        audio.volume = volume / 100;
+        audio.play().catch(() => {});
+      };
+
+      useEffect(() => {
+        if (gameState === 'countdown') {
+          if (countdown > 0) {
+            const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
+            return () => clearTimeout(timer);
+          } else if (countdown === 0) {
+            const audio = countdownStartSoundBase.current.cloneNode();
+            audio.volume = volume / 100;
+            audio.play().catch(() => {});
+            const timer = setTimeout(() => setGameState('playing'), 1000);
+            return () => clearTimeout(timer);
+          }
+        }
+      }, [gameState, countdown, volume]);
+
+      const handleFinish = useCallback((players) => {
+        setFinalPlayers(players);
+        const audio = finishSoundBase.current.cloneNode();
+        audio.volume = volume / 100;
+        audio.play().catch(() => {});
+        const maxLen = Math.max(...players.map(p => p.length));
+        updateHighScore(maxLen);
+        setGameState('finish');
+        setTimeout(() => setGameState('result'), 2500);
+      }, [updateHighScore, volume]);
+
+      return (
+        <div className="h-screen w-full flex flex-col bg-slate-900 text-white font-sans overflow-hidden select-none">
+          <audio ref={titleBgmRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Let_me_think_!.mp3" loop />
+          <audio ref={gameBgmRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Jigging.mp3" loop />
+
+          <style>{`
+            .water-bg { background: radial-gradient(circle at 50% 50%, #0284c7 0%, #082f49 100%); }
+            .water-pattern { background-image: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.1) 2px, transparent 3px); background-size: 80px 80px; }
+            .swim-dash { animation: swim-dash 0.15s infinite alternate ease-in-out; }
+            @keyframes swim-dash { 0% { transform: scaleY(1) scaleX(-1); } 100% { transform: scaleY(0.9) scaleX(-1.05); } }
+            .food-pulse { animation: food-pulse 1s infinite alternate; }
+            @keyframes food-pulse { 0% { box-shadow: 0 0 5px rgba(255,255,255,0.5); } 100% { box-shadow: 0 0 15px rgba(255,255,255,1); } }
+            .pop-in { animation: pop-in 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+            @keyframes pop-in { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+            .koinobori-swim { animation: koinobori-swim 1.5s infinite alternate ease-in-out; }
+            @keyframes koinobori-swim { 0% { transform: scaleY(0.96) scaleX(-1); } 100% { transform: scaleY(1.04) scaleX(-1); } }
+            .koinobori-scales-anim { animation: ripple 0.5s ease-in-out infinite alternate; }
+            @keyframes ripple { 0% { opacity: 0.8; } 100% { opacity: 1; } }
+            .koinobori-fins-anim { animation: flutter-fin 1s ease-in-out infinite alternate; }
+            @keyframes flutter-fin { 0% { transform: scaleX(1); } 100% { transform: scaleX(1.05); } }
+            .severed-drift { animation: drift 4s infinite alternate ease-in-out; }
+            @keyframes drift { 0% { transform: translateY(-5px); } 100% { transform: translateY(5px); } }
+            @keyframes charge-glow { 0% { filter: drop-shadow(0 0 20px var(--glow-color)) brightness(1); } 50% { filter: drop-shadow(0 0 40px var(--glow-color)) drop-shadow(0 0 20px var(--glow-color)) brightness(1.5); } 100% { filter: drop-shadow(0 0 20px var(--glow-color)) brightness(1); } }
+            .charge-glow { animation: charge-glow 0.3s infinite !important; }
+            @keyframes confetti-fly { 0% { transform: translateY(0) translateX(0) rotate(0deg); opacity: 1; } 100% { transform: translateY(-120vh) translateX(var(--sway)) rotate(1080deg); opacity: 0; } }
+          `}</style>
+
+          {/* 親コンテナ。内部で scale された 1920x1080 のゲーム領域をアスペクト比維持で中央に配置 */}
+          <div className="flex-1 relative bg-black overflow-hidden flex items-center justify-center">
+            <div 
+              onClick={handleContainerClick}
+              className="relative water-bg shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden border-4 border-slate-700 shrink-0 cursor-pointer"
+              style={{
+                width: '1920px',
+                height: '1080px',
+                transform: `scale(${scale})`,
+                transformOrigin: 'center center'
+              }}
+            >
+              <div className="absolute inset-0 water-pattern pointer-events-none"></div>
+
+              {(gameState === 'start' || gameState === 'countdown' || gameState === 'playing' || gameState === 'finish') && (
+                <GameEngine 
+                  key={gameSessionId} 
+                  onFinish={handleFinish} 
+                  isPractice={gameState === 'start'} 
+                  isCountdown={gameState === 'countdown'}
+                  rotationSpeed={rotationSpeed}
+                  volume={volume}
+                  isFullscreen={isFullscreen}
+                  hasBeenFullscreen={hasBeenFullscreen}
+                />
+              )}
+              
+              {(gameState === 'start' || gameState === 'playing' || gameState === 'finish') && (
+                <div className="absolute top-6 left-6 z-50 flex items-center gap-6">
+                  <div className="bg-black/60 px-8 py-4 rounded-2xl border-2 border-yellow-500/50 backdrop-blur-sm flex items-center gap-4 pointer-events-none shadow-[0_0_20px_rgba(250,204,21,0.3)]">
+                    <span className="text-4xl drop-shadow-md">👑</span>
+                    <div className="flex flex-col">
+                      <span className="text-sm font-black text-yellow-500/90 tracking-wider mb-[-1px]">HIGH SCORE</span>
+                      <span className="text-4xl font-mono font-black text-yellow-400 leading-none">
+                        {highScore} <span className="text-lg opacity-80">m</span>
+                      </span>
+                    </div>
+                  </div>
+                  {gameState === 'start' && (
+                    <div className="flex gap-4 pop-in">
+                      <button onClick={startGame} className="px-12 py-5 bg-gradient-to-b from-yellow-300 to-orange-500 text-black font-extrabold rounded-full text-3xl hover:scale-105 active:scale-95 transition-transform shadow-[0_6px_0_#b45309]">バトル開始</button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="absolute top-6 right-6 z-50 flex gap-4 pop-in">
+                {gameState === 'start' && (
+                  <>
+                    <button onClick={() => setShowSettings(true)} className="px-10 py-5 bg-slate-700 text-white font-extrabold rounded-full text-3xl hover:bg-slate-600 active:scale-95 transition-transform shadow-[0_6px_0_#334155] pointer-events-auto">⚙️ 設定</button>
+                    <button onClick={() => setShowHowToPlay(true)} className="px-10 py-5 bg-slate-700 text-white font-extrabold rounded-full text-3xl hover:bg-slate-600 active:scale-95 transition-transform shadow-[0_6px_0_#334155] pointer-events-auto">📖 あそびかた</button>
+                    <button 
+                      onClick={toggleFullscreen} 
+                      className="w-10 h-10 bg-slate-800/80 text-white font-bold rounded-full text-lg hover:bg-slate-700 active:scale-95 transition-transform shadow-[0_2px_0_#1e293b] pointer-events-auto flex items-center justify-center backdrop-blur-sm"
+                    >
+                      {isFullscreen ? '🗗' : '⛶'}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {gameState === 'start' && (
+                <div className="absolute inset-0 bg-black/20 flex flex-col items-center pt-10 z-30 pop-in pointer-events-none">
+                  <div className="flex items-center justify-center gap-4 pointer-events-auto">
+                    <span className="text-7xl drop-shadow-lg">🎏</span>
+                    <h2 className="text-6xl font-black text-center text-transparent bg-clip-text bg-gradient-to-b from-cyan-200 to-blue-500" style={{ filter: 'drop-shadow(0px 6px 8px rgba(0,0,0,0.8))' }}>鯉のぼりバトル</h2>
+                  </div>
+                  {showHowToPlay && (
+                    <div className="absolute inset-0 bg-black/80 flex items-center justify-center z-40 pop-in pointer-events-auto">
+                      <div className="bg-slate-800 p-12 rounded-[2rem] border-2 border-cyan-500/50 text-center max-w-4xl shadow-[0_0_40px_rgba(6,182,212,0.3)]">
+                        <h3 className="text-5xl font-bold mb-8 text-cyan-300">あそびかた</h3>
+                        <ul className="text-3xl text-gray-200 font-bold space-y-6 text-left list-disc list-inside mb-12 leading-relaxed">
+                          <li>キーを離している間は <span className="text-yellow-300">その場で回転</span> します。</li>
+                          <li>割り当てられたキーを <span className="text-cyan-300">長押し</span> するとパワーがたまり、狙いを定めやすくなります。</li>
+                          <li>キーを <span className="text-orange-400">離した瞬間</span> に、ためたパワーで <span className="text-yellow-300">一気に飛びつきます！</span></li>
+                          <li>エサを食べて <span className="text-green-400">立派な長い鯉のぼり</span> に育てましょう！</li>
+                          <li><span className="text-red-400">相手の体に頭をぶつけると胴体が折れ、その胴体を食べると一気に成長できます！</span></li>
+                        </ul>
+                        <button onClick={() => setShowHowToPlay(false)} className="px-14 py-5 bg-gray-200 text-slate-900 font-bold rounded-full text-3xl hover:bg-white active:scale-95 transition-transform shadow-[0_4px_0_#94a3b8]">閉じる</button>
+                      </div>
+                    </div>
+                  )}
+                  {showSettings && (
+                    <div className="absolute inset-0 bg-black/80 flex items-center justify-center z-40 pop-in pointer-events-auto">
+                      <div className="bg-slate-800 p-12 rounded-[2rem] border-2 border-cyan-500/50 text-center max-w-2xl w-[90%] shadow-[0_0_40px_rgba(6,182,212,0.3)]">
+                        <h3 className="text-5xl font-bold mb-8 text-cyan-300">⚙️ 設定</h3>
+                        <div className="bg-slate-900/50 p-10 rounded-2xl border border-slate-700 mb-12 space-y-10">
+                          <div className="flex flex-col gap-5">
+                            <label className="text-3xl font-bold text-gray-200 flex justify-between items-center"><span>音量</span><span className="text-cyan-400 font-mono text-3xl">{volume}%</span></label>
+                            <input type="range" min="0" max="100" value={volume} onChange={(e) => setVolume(Number(e.target.value))} className="w-full accent-cyan-500 h-6 bg-gray-700 rounded-lg appearance-none cursor-pointer" />
+                          </div>
+                          <div className="flex flex-col gap-5">
+                            <label className="text-3xl font-bold text-gray-200 flex justify-between items-center"><span>回転速度</span><span className="text-yellow-400 font-mono text-3xl">x {rotationSpeed.toFixed(1)}</span></label>
+                            <input type="range" min="0.5" max="2.5" step="0.1" value={rotationSpeed} onChange={(e) => setRotationSpeed(Number(e.target.value))} className="w-full accent-yellow-500 h-6 bg-gray-700 rounded-lg appearance-none cursor-pointer" />
+                          </div>
+                        </div>
+                        <button onClick={() => setShowSettings(false)} className="px-14 py-5 bg-gray-200 text-slate-900 font-bold rounded-full text-3xl hover:bg-white active:scale-95 transition-transform shadow-[0_4px_0_#94a3b8]">閉じる</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {gameState === 'countdown' && (
+                <div className="absolute inset-0 flex items-center justify-center z-30 bg-black/40 backdrop-blur-md">
+                  <div className={`font-black text-white drop-shadow-[0_0_40px_rgba(255,255,255,1)] animate-bounce ${countdown > 0 ? 'text-[15rem]' : 'text-8xl md:text-[10rem]'}`}>{countdown > 0 ? countdown : 'スタート！'}</div>
+                </div>
+              )}
+
+              {gameState === 'finish' && (
+                <div className="absolute inset-0 flex items-center justify-center z-30 bg-black/50 backdrop-blur-sm">
+                  <div className="text-[12rem] font-black text-red-500 drop-shadow-[0_0_30px_rgba(255,255,255,0.9)] pop-in">終了！</div>
+                </div>
+              )}
+
+              {gameState === 'result' && <ResultScreen players={finalPlayers} onRetry={startGame} volume={volume} />}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const GameEngine = ({ onFinish, isPractice, isCountdown, rotationSpeed = 1.0, volume = 50, isFullscreen, hasBeenFullscreen }) => {
+      const [, forceUpdate] = useState({});
+      const requestRef = useRef();
+      const chargeAudioRef = useRef(null);
+      const eatSoundBase = useRef(null);
+      const countdownSoundBase = useRef(null);
+      const fractureSoundBase = useRef(null);
+      const dashAudioPool = useRef([]);
+      const dashAudioIndex = useRef(0);
+
+      if (!eatSoundBase.current) {
+        eatSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E9%A3%9F%E3%81%B9%E7%89%A9%E3%82%92%E3%83%91%E3%82%AF%E3%83%83.mp3");
+        countdownSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%83%EF%BC%89.mp3");
+        fractureSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Fracture03-1(Dry).mp3");
+        dashAudioPool.current = Array.from({ length: 5 }).map(() => new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%93%E3%83%BC%E3%83%A0%E3%82%AC%E3%83%B3.mp3"));
+      }
+
+      useEffect(() => { if (chargeAudioRef.current) chargeAudioRef.current.volume = volume / 100; }, [volume]);
+      const playEatSound = useCallback(() => { const audio = eatSoundBase.current.cloneNode(); audio.volume = volume / 100; audio.play().catch(() => {}); }, [volume]);
+      const playCountdownSound = useCallback(() => { const audio = countdownSoundBase.current.cloneNode(); audio.volume = volume / 100; audio.play().catch(() => {}); }, [volume]);
+      const playDashSound = useCallback(() => { const dashAudio = dashAudioPool.current[dashAudioIndex.current]; dashAudio.volume = volume / 100; dashAudio.currentTime = 0; dashAudio.play().catch(() => {}); dashAudioIndex.current = (dashAudioIndex.current + 1) % dashAudioPool.current.length; }, [volume]);
+      const playFractureSound = useCallback(() => { const audio = fractureSoundBase.current.cloneNode(); audio.volume = volume / 100; audio.play().catch(() => {}); }, [volume]);
+
+      const stateRef = useRef({
+        timeLeft: GAME_TIME,
+        timeAccumulator: 0,
+        isFinishing: false,
+        wasChargingOver1Sec: false,
+        players: PLAYERS.map((p, i) => ({ ...p, ...getInitialPos(i), length: INITIAL_LENGTH, history: [], isKeyPressed: false, charge: 0, chargeTime: 0, dashVelocity: 0, cooldown: 0, invincible: 0 })),
+        foods: Array.from({ length: 60 }).map(() => createFood()),
+        severedBodies: [],
+        lastTime: performance.now(),
+      });
+
+      useEffect(() => {
+        const handleKeyDown = (e) => { if (e.repeat) return; const p = stateRef.current.players.find(p => p.key === e.key.toLowerCase()); if (p) { if (!p.isKeyPressed) p.chargeTime = 0; p.isKeyPressed = true; } };
+        const handleKeyUp = (e) => { const p = stateRef.current.players.find(p => p.key === e.key.toLowerCase()); if (p) { if (p.isKeyPressed && p.chargeTime >= 1.0 && !isCountdown && !stateRef.current.isFinishing) playDashSound(); p.isKeyPressed = false; } };
+        window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keyup', handleKeyUp);
+        return () => { window.removeEventListener('keydown', handleKeyDown); window.removeEventListener('keyup', handleKeyUp); };
+      }, [isCountdown, playDashSound]);
+
+      // 定数を用いて上部境界線の値を計算する
+      const minYLimit = 180;
+
+      const updateLoop = useCallback(() => {
+        const state = stateRef.current;
+        if (state.isFinishing) return;
+        const now = performance.now();
+
+        // フルスクリーンでない場合は、時間を更新しつつ処理をスキップ（一時停止）
+        if (!isFullscreen) {
+          state.lastTime = now;
+          forceUpdate({});
+          requestRef.current = requestAnimationFrame(updateLoop);
+          return;
+        }
+
+        const dt = Math.min((now - state.lastTime) / 1000, 0.05);
+        state.lastTime = now;
+        if (isCountdown) { forceUpdate({}); requestRef.current = requestAnimationFrame(updateLoop); return; }
+        let isAnyChargingOver1Sec = false;
+        state.players.forEach(p => {
+          if (p.cooldown > 0) p.cooldown -= dt;
+          if (p.invincible > 0) p.invincible -= dt;
+          if (p.dashVelocity > 0) {
+            p.x += Math.cos(p.angle) * p.dashVelocity * dt;
+            p.y += Math.sin(p.angle) * p.dashVelocity * dt;
+            p.dashVelocity -= p.dashVelocity * 2.5 * dt;
+            if (p.dashVelocity < 50) { p.dashVelocity = 0; p.charge = 0; }
+          } else {
+            if (p.isKeyPressed) { p.charge = Math.min(1.0, p.charge + dt / 0.8); p.chargeTime += dt; if (p.chargeTime >= 1.0) isAnyChargingOver1Sec = true; p.angle += Math.PI * 0.15 * rotationSpeed * dt; }
+            else { if (p.charge > 0) { p.dashVelocity = 400 + p.charge * 1400; p.charge = 0; } else { p.angle += Math.PI * 0.8 * rotationSpeed * dt; } }
+          }
+          p.x = Math.max(HEAD_RADIUS, Math.min(LOGICAL_WIDTH - HEAD_RADIUS, p.x));
+          p.y = Math.max(minYLimit, Math.min(LOGICAL_HEIGHT - HEAD_RADIUS, p.y));
+          p.history = [];
+          const ratio = p.length / BASE_LENGTH;
+          const visualLengthPx = ((x) => x <= 320 ? x : 320 + (x - 320) * ratio)(1200) * SVG_SCALE;
+          const numSegments = Math.floor(visualLengthPx / 15);
+          for(let k = 0; k < numSegments; k++) p.history.push({ x: p.x - Math.cos(p.angle) * k * 15, y: p.y - Math.sin(p.angle) * k * 15, angle: p.angle });
+        });
+        if (chargeAudioRef.current) {
+          if (isAnyChargingOver1Sec && !state.wasChargingOver1Sec) chargeAudioRef.current.play().catch(() => {});
+          else if (!isAnyChargingOver1Sec && state.wasChargingOver1Sec) { chargeAudioRef.current.pause(); chargeAudioRef.current.currentTime = 0; }
+        }
+        state.wasChargingOver1Sec = isAnyChargingOver1Sec;
+        state.players.forEach(p => {
+          const mouthX = p.x + Math.cos(p.angle) * MOUTH_OFFSET;
+          const mouthY = p.y + Math.sin(p.angle) * MOUTH_OFFSET;
+          for (let i = state.foods.length - 1; i >= 0; i--) { const f = state.foods[i]; if (Math.hypot(mouthX - f.x, mouthY - f.y) < HEAD_RADIUS + f.size) { p.length += 1; state.foods.splice(i, 1); state.foods.push(createFood()); playEatSound(); } }
+          for (let i = state.severedBodies.length - 1; i >= 0; i--) {
+            const body = state.severedBodies[i];
+            if (body.pickupDelay > 0) continue;
+            const ratio = body.length / BASE_LENGTH;
+            const visualLengthPx = ((x) => x <= 320 ? x : 320 + (x - 320) * ratio)(1200) * SVG_SCALE;
+            const endX = body.x - Math.cos(body.angle) * visualLengthPx;
+            const endY = body.y - Math.sin(body.angle) * visualLengthPx;
+            const l2 = (body.x - endX) ** 2 + (body.y - endY) ** 2;
+            let dist = 0;
+            if (l2 === 0) dist = Math.hypot(mouthX - body.x, mouthY - body.y);
+            else { let t = Math.max(0, Math.min(1, ((mouthX - body.x) * (endX - body.x) + (mouthY - body.y) * (endY - body.y)) / l2)); dist = Math.hypot(mouthX - (body.x + t * (endX - body.x)), mouthY - (body.y + t * (endY - body.y))); }
+            if (dist < HEAD_RADIUS + SEG_RADIUS + 5) { p.length += body.length; state.severedBodies.splice(i, 1); playEatSound(); }
+          }
+        });
+        state.severedBodies.forEach(b => { if (b.pickupDelay > 0) b.pickupDelay -= dt; });
+        for (let i = 0; i < state.players.length; i++) {
+          for (let j = 0; j < state.players.length; j++) {
+            if (i === j) continue;
+            const A = state.players[i], B = state.players[j];
+            if (i < j && Math.hypot(A.x - B.x, A.y - B.y) < HEAD_RADIUS * 2) { const d = Math.hypot(A.x - B.x, A.y - B.y); const nx = (A.x - B.x) / (d || 1), ny = (A.y - B.y) / (d || 1); A.x += nx * (HEAD_RADIUS * 2 - d) * 0.5; A.y += ny * (HEAD_RADIUS * 2 - d) * 0.5; B.x -= nx * (HEAD_RADIUS * 2 - d) * 0.5; B.y -= ny * (HEAD_RADIUS * 2 - d) * 0.5; }
+            if (A.cooldown <= 0 && B.invincible <= 0) {
+              const mX = A.x + Math.cos(A.angle) * MOUTH_OFFSET, mY = A.y + Math.sin(A.angle) * MOUTH_OFFSET;
+              for (let k = 1; k < B.history.length; k++) {
+                if (Math.hypot(mX - B.history[k].x, mY - B.history[k].y) < HEAD_RADIUS + SEG_RADIUS) {
+                  const cutLength = B.length - Math.max(MIN_LENGTH, B.length * (k / B.history.length));
+                  if (cutLength > 0.5) { B.length = Math.max(MIN_LENGTH, B.length * (k / B.history.length)); A.cooldown = 0.5; B.invincible = 1.0; state.severedBodies.push({ id: Math.random().toString(36).substring(2, 9), x: B.history[k].x, y: B.history[k].y, angle: B.angle, length: cutLength, color: B.color, pickupDelay: 0.5 }); playFractureSound(); break; }
+                }
+              }
+            }
+          }
+        }
+        if (!isPractice) { state.timeAccumulator += dt; if (state.timeAccumulator >= 1) { state.timeLeft -= 1; state.timeAccumulator -= 1; if (state.timeLeft === 3) playCountdownSound(); } if (state.timeLeft <= 0 && !state.isFinishing) { state.isFinishing = true; onFinish([...state.players]); } }
+        forceUpdate({}); requestRef.current = requestAnimationFrame(updateLoop);
+      }, [onFinish, isPractice, isCountdown, rotationSpeed, playEatSound, playCountdownSound, playDashSound, playFractureSound, isFullscreen]);
+
+      useEffect(() => { requestRef.current = requestAnimationFrame(updateLoop); return () => cancelAnimationFrame(requestRef.current); }, [updateLoop]);
+
+      return (
+        <>
+          <audio ref={chargeAudioRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%91%E3%83%AF%E3%83%BC%E3%82%A2%E3%83%83%E3%83%97.mp3" loop />
+          {stateRef.current.foods.map(f => <div key={f.id} className="food-pulse" style={{ position: 'absolute', left: `${(f.x / LOGICAL_WIDTH) * 100}%`, top: `${(f.y / LOGICAL_HEIGHT) * 100}%`, width: `${(f.size * 2 / LOGICAL_WIDTH) * 100}%`, height: `${(f.size * 2 / LOGICAL_HEIGHT) * 100}%`, transform: 'translate(-50%, -50%)', backgroundColor: f.color, borderRadius: '50%' }} />)}
+          {stateRef.current.severedBodies.map(body => (
+            <div key={`severed-${body.id}`} className="severed-drift" style={{ position: 'absolute', left: `${(body.x / LOGICAL_WIDTH) * 100}%`, top: `${(body.y / LOGICAL_HEIGHT) * 100}%`, transform: `rotate(${body.angle}rad)`, zIndex: 5, opacity: body.pickupDelay > 0 ? 0.5 : 0.9, pointerEvents: 'none' }}>
+              <DynamicKoinoboriSVG color={body.color} ratio={body.length / BASE_LENGTH} isSevered={true} />
+            </div>
+          ))}
+          {stateRef.current.players.map(p => (
+            <div key={`player-${p.id}`} style={{ position: 'absolute', left: `${(p.x / LOGICAL_WIDTH) * 100}%`, top: `${(p.y / LOGICAL_HEIGHT) * 100}%`, transform: `rotate(${p.angle}rad)`, zIndex: p.id === 1 ? 20 : 10, opacity: p.invincible > 0 && Math.floor(p.invincible * 10) % 2 === 0 ? 0.3 : 1, transition: 'opacity 0.1s' }}>
+              <DynamicKoinoboriSVG color={p.color} ratio={p.length / BASE_LENGTH} charge={p.charge} isMaxCharge={p.charge >= 1.0} isDashing={p.dashVelocity > 0} />
+            </div>
+          ))}
+          {!isPractice && <div className="absolute top-6 left-1/2 -translate-x-1/2 bg-black/60 px-12 py-4 rounded-[2rem] border-2 border-cyan-500/50 backdrop-blur-md z-30 shadow-[0_0_20px_rgba(6,182,212,0.4)]"><span className={`text-7xl font-mono font-black tracking-widest drop-shadow-lg ${stateRef.current.timeLeft <= 10 ? 'text-red-500 animate-pulse drop-shadow-[0_0_20px_rgba(239,68,68,0.8)]' : 'text-white'}`}>{stateRef.current.timeLeft}</span></div>}
+          
+          {/* 一時停止・全画面復帰要求オーバーレイ（全画面が一度でも有効化された後に解除されている間表示） */}
+          {!isFullscreen && hasBeenFullscreen && (
+            <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center z-40 backdrop-blur-md">
+              <div className="text-4xl font-black text-white drop-shadow-[0_0_15px_rgba(255,255,255,0.3)] pop-in flex flex-col items-center gap-6 text-center px-8">
+                <span className="text-5xl animate-bounce">🎏</span>
+                <span className="text-yellow-400">全画面表示に戻してください</span>
+                <span className="text-lg font-bold text-gray-300">ゲーム画面の比率（16:9）を正しく保つため、全画面表示でのプレイが必要です。</span>
+                <span className="text-xl font-extrabold text-cyan-400 animate-pulse bg-cyan-950/50 px-6 py-3 rounded-full border border-cyan-500/30 shadow-[0_0_15px_rgba(6,182,212,0.2)]">
+                  👈 画面をクリックして全画面表示に戻す
+                </span>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    };
+
+    const DynamicKoinoboriSVG = ({ color, ratio, charge = 0, isMaxCharge, isDashing, isSevered = false }) => {
+      const sx = (x) => x <= 320 ? x : 320 + (x - 320) * ratio;
+      const HEAD_CX = 160, HEAD_CY = 195;
+      let darkColor = '#1b5e20', lightColor = '#4caf50', accentColor = '#ffeb3b';
+      if (color === '#10b981') { darkColor = '#047857'; lightColor = '#34d399'; }
+      else if (color === '#f59e0b') { darkColor = '#b45309'; lightColor = '#fbbf24'; }
+      else if (color === '#3b82f6') { darkColor = '#1d4ed8'; lightColor = '#60a5fa'; }
+      else if (color === '#ef4444') { darkColor = '#b91c1c'; lightColor = '#f87171'; }
+      const maxX = Math.max(1300, sx(1300) + 100);
+      return (
+        <div style={{ '--glow-color': color, position: 'absolute', left: `${-HEAD_CX * SVG_SCALE}px`, top: `${-HEAD_CY * SVG_SCALE}px`, width: `${maxX * SVG_SCALE}px`, height: `${420 * SVG_SCALE}px`, filter: isSevered ? 'drop-shadow(0 2px 2px rgba(0,0,0,0.4))' : (isMaxCharge ? 'none' : (charge > 0 ? `drop-shadow(0 0 ${10 + charge * 20}px ${color}) drop-shadow(0 0 ${charge * 10}px ${color}) brightness(${1 + charge * 0.3})` : 'drop-shadow(0 4px 4px rgba(0,0,0,0.6))')), transformOrigin: `${HEAD_CX * SVG_SCALE}px ${HEAD_CY * SVG_SCALE}px`, transform: `scaleX(-1)` }} className={`${!isSevered && isDashing ? "swim-dash" : (!isSevered ? "koinobori-swim" : "")} ${isMaxCharge ? "charge-glow" : ""}`}>
+          <svg viewBox={`0 -20 ${maxX} 420`} style={{ width: '100%', height: '100%', overflow: 'visible' }} xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id={`bodyGrad-${color.replace('#','')}`} x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor="#ffffff" /><stop offset="15%" stopColor={darkColor} /><stop offset="100%" stopColor={lightColor} /></linearGradient>
+              <pattern id={`scalePat-${color.replace('#','')}`} x="0" y="0" width="40" height="50" patternUnits="userSpaceOnUse"><path d="M 0 25 Q 20 50 40 25" fill="none" stroke={accentColor} strokeWidth="2"/><path d="M 0 25 Q 20 50 40 25" fill="none" stroke={darkColor} strokeWidth="4" transform="translate(0, -5)"/></pattern>
+              <clipPath id={`clip-${color.replace('#','')}`}><rect x="320" y="-50" width={maxX} height="500" /></clipPath>
+            </defs>
+            <g clipPath={isSevered ? `url(#clip-${color.replace('#','')})` : undefined}>
+              <path fill={`url(#bodyGrad-${color.replace('#','')})`} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M 120 100 L ${sx(1050)} 90 Q ${sx(1150)} 40 ${sx(1200)} -10 Q ${sx(1100)} 90 ${sx(1100)} 175 Q ${sx(1100)} 260 ${sx(1200)} 360 Q ${sx(1150)} 310 ${sx(1050)} 260 L 120 250 Z`} />
+              <path className={!isSevered ? "koinobori-scales-anim" : ""} fill={`url(#scalePat-${color.replace('#','')})`} d={`M 320 95 L 320 255 L ${sx(950)} 255 L ${sx(1000)} 175 L ${sx(950)} 95 Z`} />
+              <path className={!isSevered ? "koinobori-fins-anim" : ""} fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(380)} 97 Q ${sx(480)} -10 ${sx(650)} 30 Q ${sx(600)} 65 ${sx(680)} 94 Z`} />
+              <g className={!isSevered ? "koinobori-fins-anim" : ""}><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(620)} 255 Q ${sx(650)} 360 ${sx(730)} 330 Q ${sx(710)} 290 ${sx(750)} 257 Z`} /><circle cx={sx(650)} cy="285" r="5" fill="#1b5e20"/><circle cx={sx(675)} cy="295" r="7" fill="#1b5e20"/><circle cx={sx(700)} cy="280" r="4" fill="#1b5e20"/></g>
+              {!isSevered && (<g><ellipse cx="120" cy="175" rx="20" ry="75" fill="#ffffff" stroke="#5d4037" strokeWidth="5"/><ellipse cx="115" cy="175" rx="8" ry="65" fill="#3e2723"/><circle cx="210" cy="150" r="35" fill="#ffffff" stroke={accentColor} strokeWidth="6"/><circle cx="210" cy="150" r="35" fill="none" stroke="#5d4037" strokeWidth="3"/><circle cx="205" cy="150" r="15" fill="#5d4037"/><circle cx="210" cy="145" r="5" fill="#ffffff"/><path d="M 140 220 Q 160 240 180 220" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><path d="M 210 235 Q 230 255 250 235" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><circle cx="280" cy="120" r="10" fill="#d4af37"/><circle cx="305" cy="145" r="6" fill="#d4af37"/><circle cx="285" cy="165" r="4" fill="#d4af37"/><ellipse cx="260" cy="190" rx="20" ry="12" fill="#7cb342" opacity="0.8"/></g>)}
+            </g>
+          </svg>
+        </div>
+      );
+    };
+
+    const Confetti = ({ color, show }) => {
+      if (!show) return null;
+      const pieces = Array.from({ length: 150 }).map((_, i) => ({ id: i, left: `${Math.random() * 100}%`, animationDelay: `${Math.random() * 2}s`, animationDuration: `${3 + Math.random() * 4}s`, width: `${8 + Math.random() * 10}px`, height: `${15 + Math.random() * 15}px`, color: Math.random() > 0.8 ? '#ffffff' : color, opacity: 0.7 + Math.random() * 0.3, sway: (Math.random() - 0.5) * 400 }));
+      return <div className="absolute inset-0 pointer-events-none overflow-hidden z-50">{pieces.map(p => <div key={p.id} className="absolute" style={{ left: p.left, bottom: '-50px', width: p.width, height: p.height, backgroundColor: p.color, opacity: p.opacity, animation: `confetti-fly ${p.animationDuration} ease-out ${p.animationDelay} infinite`, borderRadius: Math.random() > 0.5 ? '50%' : '2px', '--sway': `${p.sway}px` }} />)}</div>;
+    };
+
+    const ResultKoinobori = ({ player, maxLength }) => {
+      const [currentLength, setCurrentLength] = useState(0);
+      const ratio = Math.max(0, currentLength) / BASE_LENGTH;
+      const sx = (x) => x <= 320 ? x : 320 + (x - 320) * ratio;
+      const targetLength = player.length;
+      let darkColor = '#1b5e20', accentColor = '#ffeb3b';
+      if (player.color === '#10b981') darkColor = '#047857';
+      else if (player.color === '#f59e0b') darkColor = '#b45309';
+      else if (player.color === '#3b82f6') darkColor = '#1d4ed8';
+      else if (player.color === '#ef4444') darkColor = '#b91c1c';
+      useEffect(() => {
+        const duration = Math.max(2000, (targetLength / maxLength) * 5500);
+        const startTime = performance.now();
+        let frame;
+        const animate = (now) => {
+          const p = Math.min((now - startTime) / duration, 1);
+          setCurrentLength(targetLength * (1 - Math.pow(1 - p, 4)));
+          if (p < 1) frame = requestAnimationFrame(animate);
+          else setCurrentLength(targetLength);
+        };
+        frame = requestAnimationFrame(animate);
+        return () => cancelAnimationFrame(frame);
+      }, [targetLength, maxLength]);
+      
+      const maxRatio = Math.max(1, maxLength / BASE_LENGTH);
+      const maxPossibleX = Math.max(1300, (x => x <= 320 ? x : 320 + (x - 320) * maxRatio)(1300) + 100);
+
+      return (
+        <>
+          <div className="flex-1 h-20 md:h-24 relative"><svg viewBox={`0 -20 ${maxPossibleX} 420`} width="100%" height="100%" preserveAspectRatio="xMinYMid meet" xmlns="http://www.w3.org/2000/svg" style={{ filter: `drop-shadow(0 4px 4px rgba(0,0,0,0.5))` }}><path fill={`url(#resGrad-${player.color.replace('#','')})`} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M 120 100 L ${sx(1050)} 90 Q ${sx(1150)} 40 ${sx(1200)} -10 Q ${sx(1100)} 90 ${sx(1100)} 175 Q ${sx(1100)} 260 ${sx(1200)} 360 Q ${sx(1150)} 310 ${sx(1050)} 260 L 120 250 Z`} /><path fill={`url(#resPat-${player.color.replace('#','')})`} d={`M 320 95 L 320 255 L ${sx(950)} 255 L ${sx(1000)} 175 L ${sx(950)} 95 Z`} /><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(380)} 97 Q ${sx(480)} -10 ${sx(650)} 30 Q ${sx(600)} 65 ${sx(680)} 94 Z`} /><g><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(620)} 255 Q ${sx(650)} 360 ${sx(730)} 330 Q ${sx(710)} 290 ${sx(750)} 257 Z`} /><circle cx={sx(650)} cy="285" r="5" fill="#1b5e20"/><circle cx={sx(675)} cy="295" r="7" fill="#1b5e20"/><circle cx={sx(700)} cy="280" r="4" fill="#1b5e20"/></g><g><ellipse cx="120" cy="175" rx="20" ry="75" fill="#ffffff" stroke="#5d4037" strokeWidth="5"/><ellipse cx="115" cy="175" rx="8" ry="65" fill="#3e2723"/><circle cx="210" cy="150" r="35" fill="#ffffff" stroke={accentColor} strokeWidth="6"/><circle cx="210" cy="150" r="35" fill="none" stroke="#5d4037" strokeWidth="3"/><circle cx="205" cy="150" r="15" fill="#5d4037"/><circle cx="210" cy="145" r="5" fill="#ffffff"/><path d="M 140 220 Q 160 240 180 220" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><path d="M 210 235 Q 230 255 250 235" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><circle cx="280" cy="120" r="10" fill="#d4af37"/><circle cx="305" cy="145" r="6" fill="#d4af37"/><circle cx="285" cy="165" r="4" fill="#d4af37"/><ellipse cx="260" cy="190" rx="20" ry="12" fill="#7cb342" opacity="0.8"/></g></svg></div>
+          <div className="text-5xl font-mono font-black text-cyan-300 w-40 shrink-0 text-right">{Math.floor(currentLength)} <span className="text-2xl opacity-70">m</span></div>
+          <div className="text-4xl font-bold w-36 shrink-0 text-left pl-4" style={{ color: player.color }}>{player.name}</div>
+        </>
+      );
+    };
+
+    const ResultScreen = ({ players, onRetry, volume = 50 }) => {
+      const [showRank, setShowRank] = useState(false);
+      const ranking = [...players].sort((a, b) => b.length - a.length);
+      const maxLength = Math.max(1, ranking[0]?.length || 1);
+      useEffect(() => {
+        const drumRoll = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%89%E3%83%A9%E3%83%A0%E3%83%AD%E3%83%BC%E3%83%AB.mp3");
+        const jakaan = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%B8%E3%83%A3%E3%82%B8%E3%83%A3%E3%83%BC%E3%83%B3.mp3");
+        drumRoll.volume = volume / 100;
+        jakaan.volume = volume / 100;
+        drumRoll.play().catch(() => {});
+        const timer = setTimeout(() => { drumRoll.pause(); drumRoll.currentTime = 0; setShowRank(true); jakaan.play().catch(() => {}); }, 5500);
+        return () => { clearTimeout(timer); drumRoll.pause(); };
+      }, [volume]);
+
+      return (
+        <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center z-40 p-4 backdrop-blur-md overflow-hidden">
+          <Confetti color={ranking[0]?.color || '#ffffff'} show={showRank} />
+          <div className="text-7xl md:text-8xl font-black text-yellow-400 mb-8 drop-shadow-[0_0_20px_rgba(250,204,21,0.6)] animate-bounce relative z-10">🏆 最終結果 🏆</div>
+          <div className="flex flex-col gap-6 w-full max-w-4xl mb-12 relative z-10">
+            {ranking.map((player, idx) => (
+              <div key={idx} className="flex items-center gap-6 w-full pop-in" style={{ animationDelay: `${idx * 150}ms` }}>
+                <div className={`text-4xl font-black w-24 text-center ${idx === 0 ? 'text-yellow-400 text-6xl' : 'text-gray-400'}`}>
+                  <div className={`transition-all duration-500 transform ${showRank ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}>
+                    {idx + 1}<span className="text-2xl">位</span>
+                  </div>
+                </div>
+                <ResultKoinobori player={player} maxLength={maxLength} />
+                {/* SVG定義の埋め込み (Grad & Pattern用) */}
+                <svg width="0" height="0" className="absolute">
+                  <defs>
+                    <linearGradient id={`resGrad-${player.color.replace('#','')}`} x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#ffffff" />
+                      <stop offset="15%" stopColor={player.color === '#10b981' ? '#047857' : player.color === '#f59e0b' ? '#b45309' : player.color === '#3b82f6' ? '#1d4ed8' : '#b91c1c'} />
+                      <stop offset="100%" stopColor={player.color === '#10b981' ? '#34d399' : player.color === '#f59e0b' ? '#fbbf24' : player.color === '#3b82f6' ? '#60a5fa' : '#f87171'} />
+                    </linearGradient>
+                    <pattern id={`resPat-${player.color.replace('#','')}`} x="0" y="0" width="40" height="50" patternUnits="userSpaceOnUse">
+                      <path d="M 0 25 Q 20 50 40 25" fill="none" stroke="#ffeb3b" strokeWidth="2"/>
+                      <path d="M 0 25 Q 20 50 40 25" fill="none" stroke={player.color === '#10b981' ? '#047857' : player.color === '#f59e0b' ? '#b45309' : player.color === '#3b82f6' ? '#1d4ed8' : '#b91c1c'} strokeWidth="4" transform="translate(0, -5)"/>
+                    </pattern>
+                  </defs>
+                </svg>
+              </div>
+            ))}
+          </div>
+          <button onClick={onRetry} className="px-16 py-7 bg-white text-slate-900 font-black rounded-full text-3xl hover:bg-gray-200 active:scale-95 transition-transform shadow-[0_0_30px_rgba(255,255,255,0.3)] pop-in relative z-10" style={{ animationDelay: '6000ms' }}>🔄 もう一度バトル</button>
+        </div>
+      );
+    };
+
+    // マウント処理
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
