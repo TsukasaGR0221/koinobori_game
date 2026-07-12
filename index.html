@@ -27,7 +27,7 @@
     const MIN_LENGTH = 2; // 最低の長さ
     const HEAD_RADIUS = 26; // 頭の大きさ（当たり判定用）
     const MOUTH_OFFSET = 15; // 中心から口までの距離（当たり判定を前にずらす）
-    const MOUTH_RADIUS = 10; // 口の大きさ（食べる・噛み付く判定用）
+    const MOUTH_RADIUS = 20; // 口の大きさ（食べる・噛み付く判定用）
     const SEG_RADIUS = 20; // 胴体の太さ（当たり判定用）
     const SVG_SCALE = 0.25; // 鯉のぼりの描画スケール
 
@@ -82,6 +82,7 @@
       const [isMuted, setIsMuted] = useState(false);
       const effectiveVolume = isMuted ? 0 : volume;
       const [rotationSpeed, setRotationSpeed] = useState(1.0);
+      const [isDebugInvincible, setIsDebugInvincible] = useState(false);
 
       // --- 追加：押下されているキーの管理 ---
       const [pressedKeys, setPressedKeys] = useState({});
@@ -161,13 +162,23 @@
       const finishSoundBase = useRef(null);
 
       if (!countdownSoundBase.current) {
-        countdownSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%83%EF%BC%89.mp3");
-        countdownStartSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%94%E3%83%BC%EF%BC%89.mp3");
-        finishSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E8%A9%A6%E5%90%88%E7%B5%82%E4%BA%86%E3%81%AE%E3%82%B4%E3%83%B3%E3%82%B0.mp3");
+        countdownSoundBase.current = new Audio("./カウントダウン（ピッ）.mp3");
+        countdownStartSoundBase.current = new Audio("./カウントダウン（ピピー）.mp3");
+        finishSoundBase.current = new Audio("./試合終了のゴング.mp3");
       }
 
       const titleBgmRef = useRef(null);
       const gameBgmRef = useRef(null);
+      const resultDrumRollRef = useRef(null);
+      const resultJakaanRef = useRef(null);
+      const resultBgmRef = useRef(null);
+
+      if (!resultDrumRollRef.current) {
+        resultDrumRollRef.current = new Audio("./ドラムロール.mp3");
+        resultJakaanRef.current = new Audio("./ジャジャーン.mp3");
+        resultBgmRef.current = new Audio("./Let_me_think_!.mp3");
+        resultBgmRef.current.loop = true;
+      }
 
       useEffect(() => {
         if (titleBgmRef.current) titleBgmRef.current.volume = effectiveVolume / 100;
@@ -219,12 +230,9 @@
       }, [gameState, isPaused, isFullscreen, hasBeenFullscreen]);
 
       const [highScore, setHighScore] = useState(() => {
-        try {
-          const saved = localStorage.getItem('koinoboriHighScoreV3');
-          return saved ? parseInt(saved, 10) : INITIAL_LENGTH;
-        } catch (e) {
-          return INITIAL_LENGTH;
-        }
+        // ハイスコアを強制的に0にリセット
+        localStorage.setItem('koinoboriHighScoreV3', '0');
+        return 0;
       });
 
       const updateHighScore = useCallback((newScore) => {
@@ -244,8 +252,38 @@
         setGameSessionId(id => id + 1);
         setCountdown(3);
         setGameState('countdown');
-        if (countdownSoundBase.current) countdownSoundBase.current.currentTime = 0;
-        if (countdownStartSoundBase.current) countdownStartSoundBase.current.currentTime = 0;
+        
+        // ブラウザの自動再生ブロックを回避するため、ユーザーアクション時に各Audioを初期化
+        if (countdownSoundBase.current) {
+          countdownSoundBase.current.play().catch(() => {});
+          countdownSoundBase.current.pause();
+          countdownSoundBase.current.currentTime = 0;
+        }
+        if (countdownStartSoundBase.current) {
+          countdownStartSoundBase.current.play().catch(() => {});
+          countdownStartSoundBase.current.pause();
+          countdownStartSoundBase.current.currentTime = 0;
+        }
+        if (gameBgmRef.current) {
+          gameBgmRef.current.play().catch(() => {});
+          gameBgmRef.current.pause();
+          gameBgmRef.current.currentTime = 0;
+        }
+        if (resultDrumRollRef.current) {
+          resultDrumRollRef.current.play().catch(() => {});
+          resultDrumRollRef.current.pause();
+          resultDrumRollRef.current.currentTime = 0;
+        }
+        if (resultJakaanRef.current) {
+          resultJakaanRef.current.play().catch(() => {});
+          resultJakaanRef.current.pause();
+          resultJakaanRef.current.currentTime = 0;
+        }
+        if (resultBgmRef.current) {
+          resultBgmRef.current.play().catch(() => {});
+          resultBgmRef.current.pause();
+          resultBgmRef.current.currentTime = 0;
+        }
       };
 
       useEffect(() => {
@@ -301,10 +339,17 @@
         setTimeout(() => setGameState('result'), 2500);
       }, [updateHighScore, effectiveVolume]);
 
+      // BGM速度変更: ゲームループ外の安全なコールバック
+      const handleBgmSpeedChange = useCallback((fast) => {
+        const audio = gameBgmRef.current;
+        if (!audio) return;
+        try { audio.playbackRate = fast ? 1.3 : 1.0; } catch(e) {}
+      }, []);
+
       return (
         <div className="h-screen w-full flex flex-col bg-slate-900 text-white font-sans overflow-hidden select-none">
-          <audio ref={titleBgmRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Let_me_think_!.mp3" loop />
-          <audio ref={gameBgmRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Jigging.mp3" loop />
+          <audio ref={titleBgmRef} src="./Let_me_think_!.mp3" loop />
+          <audio ref={gameBgmRef} src="./Jigging.mp3" loop />
 
           <style>{`
             .water-bg { background: radial-gradient(circle at 50% 50%, #0284c7 0%, #082f49 100%); }
@@ -346,6 +391,8 @@
                   <GameEngine 
                     key={gameSessionId} 
                     onFinish={handleFinish} 
+                    onBgmSpeedChange={handleBgmSpeedChange}
+                    debugInvincible={isDebugInvincible}
                     isPractice={gameState === 'start'} 
                     isCountdown={gameState === 'countdown'}
                     rotationSpeed={rotationSpeed}
@@ -361,6 +408,15 @@
                     setIsPaused={setIsPaused}
                     onRetry={() => { setGameSessionId(id => id + 1); setCountdown(3); setGameState('countdown'); }}
                     onTitle={() => setGameState('start')}
+                  />
+              )}
+              {gameState === 'result' && (
+                  <ResultScreen 
+                    players={finalPlayers} 
+                    onRetry={() => { setGameState('start'); setGameSessionId(id => id + 1); }} 
+                    onReturnTitle={() => setGameState('start')} 
+                    volume={effectiveVolume}
+                    audioRefs={{ drumRoll: resultDrumRollRef.current, jakaan: resultJakaanRef.current, resultBgm: resultBgmRef.current }}
                   />
               )}
               
@@ -455,6 +511,18 @@
                     <span className="text-5xl drop-shadow-lg leading-none">🎏</span>
                     <h2 className="text-5xl font-black text-center text-transparent bg-clip-text bg-gradient-to-b from-cyan-200 to-blue-500 leading-none" style={{ filter: 'drop-shadow(0px 4px 6px rgba(0,0,0,0.8))' }}>鯉のぼりバトル</h2>
                   </div>
+                  {/* 無敵モードボタン（右下） */}
+                  <button
+                    onClick={() => setIsDebugInvincible(v => !v)}
+                    className={`absolute bottom-6 right-6 h-12 w-12 font-bold rounded-full text-2xl active:scale-95 transition-all flex items-center justify-center border-2 pointer-events-auto ${
+                      isDebugInvincible
+                        ? 'bg-yellow-400 text-black border-yellow-300 shadow-[0_0_15px_rgba(250,204,21,0.7)]'
+                        : 'bg-slate-800/80 text-slate-300 border-slate-600 hover:bg-slate-700'
+                    }`}
+                    title={isDebugInvincible ? '無敵モード ON（クリックで解除）' : '無敵モード OFF（クリックで有効化）'}
+                  >
+                    🛡️
+                  </button>
                   {showHowToPlay && (
                     <div className="absolute inset-0 bg-black/80 flex items-center justify-center z-40 pop-in pointer-events-auto">
                       <div className="bg-slate-800 p-12 rounded-[2rem] border-2 border-cyan-500/50 text-center max-w-4xl shadow-[0_0_40px_rgba(6,182,212,0.3)]">
@@ -493,8 +561,12 @@
       );
     }
 
-    const GameEngine = ({ onFinish, isPractice, isCountdown, rotationSpeed = 1.0, setRotationSpeed, volume = 50, setVolume, rawVolume = 50, isMuted, setIsMuted, isFullscreen, hasBeenFullscreen, onRetry, onTitle, isPaused, setIsPaused }) => {
+    const GameEngine = ({ onFinish, onBgmSpeedChange, debugInvincible = false, isPractice, isCountdown, rotationSpeed = 1.0, setRotationSpeed, volume = 50, setVolume, rawVolume = 50, isMuted, setIsMuted, isFullscreen, hasBeenFullscreen, onRetry, onTitle, isPaused, setIsPaused }) => {
       const [, forceUpdate] = useState({});
+      const [isFinalSprint, setIsFinalSprint] = useState(false);
+      // debugInvincibleはpropsから受け取るのでrefで最新値を保持
+      const isDebugInvincibleRef = useRef(debugInvincible);
+      useEffect(() => { isDebugInvincibleRef.current = debugInvincible; }, [debugInvincible]);
       const requestRef = useRef();
       const chargeAudioRef = useRef(null);
       const eatSoundBase = useRef(null);
@@ -506,12 +578,12 @@
       const dashAudioIndex = useRef(0);
 
       if (!eatSoundBase.current) {
-        eatSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E9%A3%9F%E3%81%B9%E7%89%A9%E3%82%92%E3%83%91%E3%82%AF%E3%83%83.mp3");
-        countdownSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E3%83%80%E3%82%A6%E3%83%B3%EF%BC%88%E3%83%94%E3%83%83%EF%BC%89.mp3");
-        fractureSoundBase.current = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Fracture03-1(Dry).mp3");
+        eatSoundBase.current = new Audio("./食べ物をパクッ.mp3");
+        countdownSoundBase.current = new Audio("./カウントダウン（ピッ）.mp3");
+        fractureSoundBase.current = new Audio("./Fracture03-1(Dry).mp3");
         vacuumSoundBase.current = new Audio("./掃除機の電源を入れる.mp3");
         lightningSoundBase.current = new Audio("./落雷1.mp3");
-        dashAudioPool.current = Array.from({ length: 5 }).map(() => new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%93%E3%83%BC%E3%83%A0%E3%82%AC%E3%83%B3.mp3"));
+        dashAudioPool.current = Array.from({ length: 5 }).map(() => new Audio("./ビームガン.mp3"));
       }
 
       useEffect(() => { if (chargeAudioRef.current) chargeAudioRef.current.volume = volume / 100; }, [volume]);
@@ -535,14 +607,23 @@
         isFinishing: false,
         wasChargingOver1Sec: false,
         players: PLAYERS.map((p, i) => ({ ...p, ...getInitialPos(i), length: INITIAL_LENGTH, history: [], isKeyPressed: false, charge: 0, chargeTime: 0, dashVelocity: 0, cooldown: 0, invincible: 0, magnetTimer: 0, stunTimer: 0 })),
-        foods: Array.from({ length: 60 }).map(() => createFood()),
+        foods: Array.from({ length: 100 }).map(() => createFood()),
         specialItems: [],
         severedBodies: [],
         lastTime: performance.now(),
       });
 
+      // isFinalSprintが変わったらゲームループ外でBGM速度を安全に変更
       useEffect(() => {
-        const handleKeyDown = (e) => { if (e.repeat) return; const p = stateRef.current.players.find(p => p.key === e.key.toLowerCase()); if (p) { if (!p.isKeyPressed) p.chargeTime = 0; p.isKeyPressed = true; } };
+        if (onBgmSpeedChange) onBgmSpeedChange(isFinalSprint);
+      }, [isFinalSprint, onBgmSpeedChange]);
+
+      useEffect(() => {
+        const handleKeyDown = (e) => {
+          if (e.repeat) return;
+          const p = stateRef.current.players.find(p => p.key === e.key.toLowerCase());
+          if (p) { if (!p.isKeyPressed) p.chargeTime = 0; p.isKeyPressed = true; }
+        };
         const handleKeyUp = (e) => { const p = stateRef.current.players.find(p => p.key === e.key.toLowerCase()); if (p) { if (p.isKeyPressed && p.chargeTime >= 1.0 && !isCountdown && !stateRef.current.isFinishing) playDashSound(); p.isKeyPressed = false; } };
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('keyup', handleKeyUp);
@@ -607,7 +688,9 @@
         let isAnyChargingOver1Sec = false;
         state.players.forEach(p => {
           if (p.cooldown > 0) p.cooldown -= dt;
-          if (p.invincible > 0) p.invincible -= dt;
+          // デバッグ無敵モード中は invincible を常に高く保つ
+          if (isDebugInvincibleRef.current) { p.invincible = 9999; }
+          else if (p.invincible > 0) p.invincible -= dt;
           if (p.magnetTimer > 0) { p.magnetTimer -= dt; p.invincible = Math.max(p.invincible, 0.1); }
           if (p.stunTimer > 0) p.stunTimer -= dt;
 
@@ -668,8 +751,7 @@
           }
 
           for (let i = state.foods.length - 1; i >= 0; i--) { const f = state.foods[i]; if (Math.hypot(mouthX - f.x, mouthY - f.y) < MOUTH_RADIUS + f.size) { p.length += 1; state.foods.splice(i, 1); state.foods.push(createFood()); playEatSound(); } }
-          if (p.dashVelocity > 0 || p.magnetTimer > 0) {
-            for (let i = state.severedBodies.length - 1; i >= 0; i--) {
+          for (let i = state.severedBodies.length - 1; i >= 0; i--) {
               const body = state.severedBodies[i];
               if (body.pickupDelay > 0) continue;
               const ratio = body.length / BASE_LENGTH;
@@ -680,9 +762,10 @@
               let dist = 0;
               if (l2 === 0) dist = Math.hypot(mouthX - body.x, mouthY - body.y);
               else { let t = Math.max(0, Math.min(1, ((mouthX - body.x) * (endX - body.x) + (mouthY - body.y) * (endY - body.y)) / l2)); dist = Math.hypot(mouthX - (body.x + t * (endX - body.x)), mouthY - (body.y + t * (endY - body.y))); }
-              if (dist < MOUTH_RADIUS + SEG_RADIUS) { p.length += body.length; state.severedBodies.splice(i, 1); playEatSound(); }
+              // 線分距離 OR 頭位置への直接距離のどちらかが範囲内なら食べる（重なり時の食べられない問題を修正）
+              const distToHead = Math.hypot(mouthX - body.x, mouthY - body.y);
+              if (dist < MOUTH_RADIUS + SEG_RADIUS || distToHead < MOUTH_RADIUS + SEG_RADIUS * 2) { p.length += body.length; state.severedBodies.splice(i, 1); playEatSound(); }
             }
-          }
         });
         state.severedBodies.forEach(b => { if (b.pickupDelay > 0) b.pickupDelay -= dt; });
         for (let i = 0; i < state.players.length; i++) {
@@ -690,7 +773,7 @@
             if (i === j) continue;
             const A = state.players[i], B = state.players[j];
             if (i < j && Math.hypot(A.x - B.x, A.y - B.y) < HEAD_RADIUS * 2) { const d = Math.hypot(A.x - B.x, A.y - B.y); const nx = (A.x - B.x) / (d || 1), ny = (A.y - B.y) / (d || 1); A.x += nx * (HEAD_RADIUS * 2 - d) * 0.5; A.y += ny * (HEAD_RADIUS * 2 - d) * 0.5; B.x -= nx * (HEAD_RADIUS * 2 - d) * 0.5; B.y -= ny * (HEAD_RADIUS * 2 - d) * 0.5; }
-            if (A.dashVelocity > 0 && A.cooldown <= 0 && B.invincible <= 0) {
+            if (A.dashVelocity > 0 && A.cooldown <= 0 && B.invincible <= 0 && !isDebugInvincibleRef.current) {
               const mX = A.x + Math.cos(A.angle) * MOUTH_OFFSET, mY = A.y + Math.sin(A.angle) * MOUTH_OFFSET;
               for (let k = 1; k < B.history.length; k++) {
                 if (Math.hypot(mX - B.history[k].x, mY - B.history[k].y) < MOUTH_RADIUS + SEG_RADIUS) {
@@ -701,7 +784,20 @@
             }
           }
         }
-        if (!isPractice) { state.timeAccumulator += dt; if (state.timeAccumulator >= 1) { state.timeLeft -= 1; state.timeAccumulator -= 1; if (state.timeLeft === 3) playCountdownSound(); } if (state.timeLeft <= 0 && !state.isFinishing) { state.isFinishing = true; onFinish([...state.players]); } }
+        if (!isPractice) { 
+          state.timeAccumulator += dt; 
+          if (state.timeAccumulator >= 1) { 
+            state.timeLeft -= 1; 
+            state.timeAccumulator -= 1; 
+            if (state.timeLeft === 3) playCountdownSound();
+            if (state.timeLeft === 20) setIsFinalSprint(true);
+          } 
+          if (state.timeLeft <= 0 && !state.isFinishing) { 
+            state.isFinishing = true;
+            setIsFinalSprint(false);
+            onFinish([...state.players]); 
+          } 
+        }
         forceUpdate({}); requestRef.current = requestAnimationFrame(updateLoop);
       }, [onFinish, isPractice, isCountdown, rotationSpeed, playEatSound, playCountdownSound, playDashSound, playFractureSound, playVacuumSound, playLightningSound, isFullscreen, isPaused]);
 
@@ -709,13 +805,19 @@
 
       return (
         <>
-          <audio ref={chargeAudioRef} src="https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%91%E3%83%AF%E3%83%BC%E3%82%A2%E3%83%83%E3%83%97.mp3" loop />
+          <audio ref={chargeAudioRef} src="./パワーアップ.mp3" loop />
           {stateRef.current.foods.map(f => <div key={f.id} className="food-pulse" style={{ position: 'absolute', left: `${(f.x / LOGICAL_WIDTH) * 100}%`, top: `${(f.y / LOGICAL_HEIGHT) * 100}%`, width: `${(f.size * 2 / LOGICAL_WIDTH) * 100}%`, height: `${(f.size * 2 / LOGICAL_HEIGHT) * 100}%`, transform: 'translate(-50%, -50%)', backgroundColor: f.color, borderRadius: '50%' }} />)}
           {stateRef.current.specialItems.map(item => (
-            <div key={`special-${item.id}`} className="special-item animate-bounce" style={{ position: 'absolute', left: `${(item.x / LOGICAL_WIDTH) * 100}%`, top: `${(item.y / LOGICAL_HEIGHT) * 100}%`, transform: 'translate(-50%, -50%)', fontSize: '4rem', zIndex: 15, filter: 'drop-shadow(0 0 10px white)', pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div key={`special-${item.id}`} className="special-item animate-pulse" style={{ position: 'absolute', left: `${(item.x / LOGICAL_WIDTH) * 100}%`, top: `${(item.y / LOGICAL_HEIGHT) * 100}%`, transform: 'translate(-50%, -50%)', fontSize: '4rem', zIndex: 15, filter: 'drop-shadow(0 0 10px white)', pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {item.type === 'magnet' ? <VacuumIcon /> : '⚡'}
             </div>
           ))}
+          
+          {/* ゲーム終了10秒前の画面全体点滅エフェクト */}
+          {!isPractice && stateRef.current.timeLeft > 0 && stateRef.current.timeLeft <= 10 && (
+            <div className="absolute inset-0 pointer-events-none z-20 animate-pulse bg-red-600/40" />
+          )}
+          
           {stateRef.current.severedBodies.map(body => (
             <div key={`severed-${body.id}`} className="severed-drift" style={{ position: 'absolute', left: `${(body.x / LOGICAL_WIDTH) * 100}%`, top: `${(body.y / LOGICAL_HEIGHT) * 100}%`, transform: `rotate(${body.angle}rad)`, zIndex: 5, opacity: body.pickupDelay > 0 ? 0.5 : 0.9, pointerEvents: 'none' }}>
               <DynamicKoinoboriSVG color={body.color} ratio={body.length / BASE_LENGTH} isSevered={true} />
@@ -726,14 +828,36 @@
               <div style={{ position: 'absolute', left: `${(p.x / LOGICAL_WIDTH) * 100}%`, top: `${(p.y / LOGICAL_HEIGHT) * 100}%`, transform: `translate(-50%, -50%)`, zIndex: 30, pointerEvents: 'none', display: p.stunTimer > 0 ? 'block' : 'none', mixBlendMode: 'screen' }}>
                 <video src="./Stun_Effect_Yellow.mp4" autoPlay loop muted playsInline style={{ width: '400px', height: '400px', objectFit: 'cover' }} />
               </div>
-              <div style={{ position: 'absolute', left: `${(p.x / LOGICAL_WIDTH) * 100}%`, top: `${(p.y / LOGICAL_HEIGHT) * 100}%`, transform: `rotate(${p.angle}rad)`, zIndex: p.id === 1 ? 20 : 10, opacity: p.invincible > 0 && Math.floor(p.invincible * 10) % 2 === 0 ? 0.3 : 1, transition: 'opacity 0.1s' }}>
+              <div style={{ position: 'absolute', left: `${(p.x / LOGICAL_WIDTH) * 100}%`, top: `${(p.y / LOGICAL_HEIGHT) * 100}%`, transform: `rotate(${p.angle}rad)`, zIndex: p.id === 1 ? 20 : 10, opacity: !debugInvincible && p.invincible > 0 && Math.floor(p.invincible * 10) % 2 === 0 ? 0.3 : 1, transition: 'opacity 0.1s' }}>
                 <div style={{ filter: p.magnetTimer > 0 ? `drop-shadow(0 0 ${Math.floor(p.magnetTimer * 10) % 2 === 0 ? 30 : 10}px ${p.color})` : 'none', transition: 'filter 0.1s' }}>
                   <DynamicKoinoboriSVG color={p.color} ratio={p.length / BASE_LENGTH} charge={p.charge} isMaxCharge={p.charge >= 1.0} isDashing={p.dashVelocity > 0} />
                 </div>
               </div>
             </React.Fragment>
           ))}
+          {/* デバッグ無敵モード中はゲーム内インジケーターも表示 */}
+          {debugInvincible && (
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
+              <div className="bg-yellow-400/90 text-black font-black text-lg px-5 py-2 rounded-full shadow-[0_0_15px_rgba(250,204,21,0.6)] flex items-center gap-2">
+                🛡️ 無敵モード ON
+              </div>
+            </div>
+          )}
           {!isPractice && <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 px-12 py-4 rounded-[2rem] border-2 border-cyan-500/50 backdrop-blur-md z-30 shadow-[0_0_20px_rgba(6,182,212,0.4)]"><span className={`text-7xl font-mono font-black tracking-widest drop-shadow-lg ${stateRef.current.timeLeft <= 10 ? 'text-red-500 animate-pulse drop-shadow-[0_0_20px_rgba(239,68,68,0.8)]' : 'text-white'}`}>{stateRef.current.timeLeft}</span></div>}
+
+          
+          {/* 終了3秒前の画面中央カウントダウン */}
+          {!isPractice && stateRef.current.timeLeft > 0 && stateRef.current.timeLeft <= 3 && (
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-50 overflow-hidden">
+              <div 
+                key={`end-countdown-${stateRef.current.timeLeft}`}
+                className="text-[25rem] font-black text-red-500 pop-in drop-shadow-[0_0_50px_rgba(239,68,68,1)]"
+                style={{ WebkitTextStroke: '10px white' }}
+              >
+                {stateRef.current.timeLeft}
+              </div>
+            </div>
+          )}
           
           {/* 一時停止・全画面復帰要求オーバーレイ（全画面が一度でも有効化された後に解除されている間表示） */}
           {!isFullscreen && hasBeenFullscreen && (
@@ -849,67 +973,159 @@
 
     const ResultKoinobori = ({ player, maxLength }) => {
       const [currentLength, setCurrentLength] = useState(0);
+      const [cameraX, setCameraX] = useState(0);
+      const [visibleWidth, setVisibleWidth] = useState(1000);
+      const [viewWidth, setViewWidth] = useState(1000);
+      const [viewHeight, setViewHeight] = useState(420);
+      const [viewY, setViewY] = useState(-20);
+      const containerRef = useRef(null);
+
       const ratio = Math.max(0, currentLength) / BASE_LENGTH;
-      const sx = (x) => x <= 320 ? x : 320 + (x - 320) * ratio;
       const targetLength = player.length;
       let darkColor = '#1b5e20', accentColor = '#ffeb3b';
       if (player.color === '#10b981') darkColor = '#047857';
       else if (player.color === '#f59e0b') darkColor = '#b45309';
       else if (player.color === '#3b82f6') darkColor = '#1d4ed8';
       else if (player.color === '#ef4444') darkColor = '#b91c1c';
+      
       useEffect(() => {
-        const duration = Math.max(2000, (targetLength / maxLength) * 5500);
+        if (containerRef.current) {
+          const { clientWidth, clientHeight } = containerRef.current;
+          if (clientHeight > 0) {
+            const w = 420 * (clientWidth / clientHeight);
+            setVisibleWidth(w);
+            setViewWidth(w);
+          }
+        }
+      }, []);
+
+      useEffect(() => {
+        // 各鯉のぼりの伸びる時間（最大4.8秒）
+        const growDuration = Math.max(2000, (targetLength / maxLength) * 4800);
+        // 全員一斉にズームアウトを開始するタイミング（5秒後）
+        const zoomStartTime = 5000;
+        // ズームアウトにかかる時間（1秒）
+        const zoomDuration = 1000;
         const startTime = performance.now();
+        
+        // 現在の鯉のぼりの長さに応じた尻尾のX座標を計算する関数
+        const getTailX = (length) => {
+          const r = length / BASE_LENGTH;
+          const sx = (x) => {
+            if (x <= 320) return x;
+            if (r <= 1 || x <= 950) return 320 + (x - 320) * r;
+            return 320 + (950 - 320) * r + (x - 950);
+          };
+          return sx(1250) + 150; 
+        };
+
         let frame;
         const animate = (now) => {
-          const p = Math.min((now - startTime) / duration, 1);
-          setCurrentLength(targetLength * (1 - Math.pow(1 - p, 4)));
-          if (p < 1) frame = requestAnimationFrame(animate);
-          else setCurrentLength(targetLength);
+          const elapsed = now - startTime;
+          
+          // フェーズ1: 伸び ＆ パン (それぞれのgrowDurationで進行)
+          const p1 = Math.min(elapsed / growDuration, 1);
+          const easeP1 = 1 - Math.pow(1 - p1, 4);
+          
+          const current = targetLength * easeP1;
+          setCurrentLength(current);
+          
+          const currentTailX = getTailX(current);
+          const panCameraX = Math.max(0, currentTailX - visibleWidth);
+          
+          // フェーズ2: 全員一斉にズームアウト (zoomStartTimeから一斉に開始)
+          const p2 = Math.max(0, Math.min((elapsed - zoomStartTime) / zoomDuration, 1));
+          const easeP2 = 1 - Math.pow(1 - p2, 4);
+          
+          // 全員が「1位の全長」と同じviewBoxで描画されるよう、maxLengthを基準にする
+          // これにより短い鯉のぼりは視覚的にも短く見え、順位の差がはっきりする
+          const maxFinalTailX = getTailX(maxLength);
+          const finalTailX = getTailX(targetLength);
+          const targetViewWidth = Math.max(visibleWidth, maxFinalTailX);
+          const zoomRatio = targetViewWidth / visibleWidth;
+          const targetViewHeight = 420 * zoomRatio;
+          
+          const currentViewWidth = visibleWidth + (targetViewWidth - visibleWidth) * easeP2;
+          const currentViewHeight = 420 + (targetViewHeight - 420) * easeP2;
+          
+          // Y座標の中心（190）を常に維持するようにmin-yを計算（上にズレるのを防ぐ）
+          const currentViewY = 190 - currentViewHeight / 2;
+          
+          const currentCameraX = panCameraX * (1 - easeP2);
+          
+          setViewWidth(currentViewWidth);
+          setViewHeight(currentViewHeight);
+          setViewY(currentViewY);
+          setCameraX(currentCameraX);
+
+          // アニメーション継続判定（elapsedがズームアウト完了時間を超えるまで継続）
+          if (elapsed < zoomStartTime + zoomDuration) {
+            frame = requestAnimationFrame(animate);
+          } else {
+            setCurrentLength(targetLength);
+            setCameraX(0);
+            setViewWidth(targetViewWidth);
+            setViewHeight(targetViewHeight);
+            setViewY(190 - targetViewHeight / 2);
+          }
         };
         frame = requestAnimationFrame(animate);
         return () => cancelAnimationFrame(frame);
-      }, [targetLength, maxLength]);
-      
-      const maxRatio = Math.max(1, maxLength / BASE_LENGTH);
-      const maxPossibleX = Math.max(1300, (x => x <= 320 ? x : 320 + (x - 320) * maxRatio)(1300) + 100);
+      }, [targetLength, maxLength, visibleWidth]);
+
+      // レンダリング用の sx 関数（アニメーション中の currentLength を使用）
+      const sx = (x) => {
+        if (x <= 320) return x;
+        if (ratio <= 1 || x <= 950) return 320 + (x - 320) * ratio;
+        return 320 + (950 - 320) * ratio + (x - 950);
+      };
 
       return (
         <>
-          <div className="flex-1 h-44 md:h-56 relative"><svg viewBox={`0 -20 ${maxPossibleX} 420`} width="100%" height="100%" preserveAspectRatio="xMinYMid meet" xmlns="http://www.w3.org/2000/svg" style={{ filter: `drop-shadow(0 4px 4px rgba(0,0,0,0.5))` }}><path fill={`url(#resGrad-${player.color.replace('#','')})`} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M 120 100 L ${sx(1050)} 90 Q ${sx(1150)} 40 ${sx(1200)} -10 Q ${sx(1100)} 90 ${sx(1100)} 175 Q ${sx(1100)} 260 ${sx(1200)} 360 Q ${sx(1150)} 310 ${sx(1050)} 260 L 120 250 Z`} /><path fill={`url(#resPat-${player.color.replace('#','')})`} d={`M 320 95 L 320 255 L ${sx(950)} 255 L ${sx(1000)} 175 L ${sx(950)} 95 Z`} /><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(380)} 97 Q ${sx(480)} -10 ${sx(650)} 30 Q ${sx(600)} 65 ${sx(680)} 94 Z`} /><g><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(620)} 255 Q ${sx(650)} 360 ${sx(730)} 330 Q ${sx(710)} 290 ${sx(750)} 257 Z`} /><circle cx={sx(650)} cy="285" r="5" fill="#1b5e20"/><circle cx={sx(675)} cy="295" r="7" fill="#1b5e20"/><circle cx={sx(700)} cy="280" r="4" fill="#1b5e20"/></g><g><ellipse cx="120" cy="175" rx="20" ry="75" fill="#ffffff" stroke="#5d4037" strokeWidth="5"/><ellipse cx="115" cy="175" rx="8" ry="65" fill="#3e2723"/><circle cx="210" cy="150" r="35" fill="#ffffff" stroke={accentColor} strokeWidth="6"/><circle cx="210" cy="150" r="35" fill="none" stroke="#5d4037" strokeWidth="3"/><circle cx="205" cy="150" r="15" fill="#5d4037"/><circle cx="210" cy="145" r="5" fill="#ffffff"/><path d="M 140 220 Q 160 240 180 220" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><path d="M 210 235 Q 230 255 250 235" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><circle cx="280" cy="120" r="10" fill="#d4af37"/><circle cx="305" cy="145" r="6" fill="#d4af37"/><circle cx="285" cy="165" r="4" fill="#d4af37"/><ellipse cx="260" cy="190" rx="20" ry="12" fill="#7cb342" opacity="0.8"/></g></svg></div>
+          <div ref={containerRef} className="flex-1 h-44 md:h-56 relative"><svg viewBox={`${cameraX} ${viewY} ${viewWidth} ${viewHeight}`} width="100%" height="100%" preserveAspectRatio="xMinYMid slice" xmlns="http://www.w3.org/2000/svg" style={{ filter: `drop-shadow(0 4px 4px rgba(0,0,0,0.5))` }}><path fill={`url(#resGrad-${player.color.replace('#','')})`} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M 120 100 L ${sx(1050)} 90 Q ${sx(1150)} 40 ${sx(1200)} -10 Q ${sx(1100)} 90 ${sx(1100)} 175 Q ${sx(1100)} 260 ${sx(1200)} 360 Q ${sx(1150)} 310 ${sx(1050)} 260 L 120 250 Z`} /><path fill={`url(#resPat-${player.color.replace('#','')})`} d={`M 320 95 L 320 255 L ${sx(950)} 255 L ${sx(1000)} 175 L ${sx(950)} 95 Z`} /><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(380)} 97 Q ${sx(480)} -10 ${sx(650)} 30 Q ${sx(600)} 65 ${sx(680)} 94 Z`} /><g><path fill={darkColor} stroke="#5d4037" strokeWidth="4" strokeLinejoin="round" d={`M ${sx(620)} 255 Q ${sx(650)} 360 ${sx(730)} 330 Q ${sx(710)} 290 ${sx(750)} 257 Z`} /><circle cx={sx(650)} cy="285" r="5" fill="#1b5e20"/><circle cx={sx(675)} cy="295" r="7" fill="#1b5e20"/><circle cx={sx(700)} cy="280" r="4" fill="#1b5e20"/></g><g><ellipse cx="120" cy="175" rx="20" ry="75" fill="#ffffff" stroke="#5d4037" strokeWidth="5"/><ellipse cx="115" cy="175" rx="8" ry="65" fill="#3e2723"/><circle cx="210" cy="150" r="35" fill="#ffffff" stroke={accentColor} strokeWidth="6"/><circle cx="210" cy="150" r="35" fill="none" stroke="#5d4037" strokeWidth="3"/><circle cx="205" cy="150" r="15" fill="#5d4037"/><circle cx="210" cy="145" r="5" fill="#ffffff"/><path d="M 140 220 Q 160 240 180 220" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><path d="M 210 235 Q 230 255 250 235" fill="none" stroke="#5d4037" strokeWidth="5" strokeLinecap="round"/><circle cx="280" cy="120" r="10" fill="#d4af37"/><circle cx="305" cy="145" r="6" fill="#d4af37"/><circle cx="285" cy="165" r="4" fill="#d4af37"/><ellipse cx="260" cy="190" rx="20" ry="12" fill="#7cb342" opacity="0.8"/></g></svg></div>
           <div className="text-6xl font-mono font-black text-cyan-300 w-56 shrink-0 text-right">{Math.floor(currentLength)} <span className="text-3xl opacity-70">m</span></div>
           <div className="text-5xl font-bold w-48 shrink-0 text-left pl-4" style={{ color: player.color }}>{player.name}</div>
         </>
       );
     };
 
-    const ResultScreen = ({ players, onRetry, onReturnTitle, volume = 50 }) => {
+    const ResultScreen = ({ players, onRetry, onReturnTitle, volume = 50, audioRefs }) => {
       const [showRank, setShowRank] = useState(false);
       const ranking = [...players].sort((a, b) => b.length - a.length);
       const maxLength = Math.max(1, ranking[0]?.length || 1);
       useEffect(() => {
-        const drumRoll = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%83%89%E3%83%A9%E3%83%A0%E3%83%AD%E3%83%BC%E3%83%AB.mp3");
-        const jakaan = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/%E3%82%B8%E3%83%A3%E3%82%B8%E3%83%A3%E3%83%BC%E3%83%B3.mp3");
-        const resultBgm = new Audio("https://raw.githubusercontent.com/TsukasaGR0221/Koinobori/main/Let_me_think_!.mp3");
+        const { drumRoll, jakaan, resultBgm } = audioRefs || {};
         
-        drumRoll.volume = volume / 100;
-        jakaan.volume = volume / 100;
-        resultBgm.volume = volume / 100;
-        resultBgm.loop = true;
+        if (drumRoll) drumRoll.volume = volume / 100;
+        if (jakaan) jakaan.volume = volume / 100;
+        if (resultBgm) {
+          resultBgm.volume = volume / 100;
+          resultBgm.loop = true;
+        }
 
-        jakaan.addEventListener('ended', () => {
-          resultBgm.play().catch(() => {});
-        });
+        const handleJakaanEnded = () => {
+          if (resultBgm) resultBgm.play().catch(() => {});
+        };
 
-        drumRoll.play().catch(() => {});
-        const timer = setTimeout(() => { drumRoll.pause(); drumRoll.currentTime = 0; setShowRank(true); jakaan.play().catch(() => {}); }, 5500);
+        if (jakaan) jakaan.addEventListener('ended', handleJakaanEnded);
+        if (drumRoll) drumRoll.play().catch(() => {});
+
+        const timer = setTimeout(() => { 
+          if (drumRoll) { drumRoll.pause(); drumRoll.currentTime = 0; }
+          setShowRank(true); 
+          if (jakaan) jakaan.play().catch(() => {}); 
+        }, 5500);
+
         return () => { 
           clearTimeout(timer); 
-          drumRoll.pause(); 
-          jakaan.pause();
-          resultBgm.pause();
+          if (drumRoll) drumRoll.pause(); 
+          if (jakaan) {
+            jakaan.pause();
+            jakaan.removeEventListener('ended', handleJakaanEnded);
+          }
+          if (resultBgm) resultBgm.pause();
         };
-      }, [volume]);
+      }, [volume, audioRefs]);
 
       return (
         <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center z-40 p-4 backdrop-blur-md overflow-hidden">
